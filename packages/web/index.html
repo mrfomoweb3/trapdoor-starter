@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Trapdoor: a couch party brawler whose floor is encrypted onchain with Zama FHEVM. Nobody can see the trapdoors." />
+    <meta name="theme-color" content="#0f1630" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230f1630'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%23f3e9d2'/%3E%3Crect x='5' y='5' width='6' height='6' fill='%23111'/%3E%3C/svg%3E" />
+    <title>Trapdoor</title>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="stage" aria-label="Trapdoor game board" role="img"></canvas>
+      <div id="hud" aria-live="polite"></div>
+      <div id="overlay"></div>
+      <div id="toasts" aria-live="polite"></div>
+    </main>
+    <footer id="footer">Sepolia testnet only. Your session key lives in this browser and holds test ETH only.</footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

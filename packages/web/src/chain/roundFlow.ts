@@ -1,0 +1,182 @@
+import type { Hex } from "viem";
+import * as chain from "./client";
+import { encryptSabotage, getFhe, publicDecryptWithRetry, type Decrypted } from "./fhe";
+import { emptyRound, saveLog, type MatchLog, type RoundLog } from "./log";
+import { makeEmitter, type Referee } from "./referee";
+import { CONTRACT_ADDRESS } from "../config";
+
+type Armed = { roundId: bigint; floorHandle: Hex };
+
+/**
+ * Sepolia referee (PRD §7.5). Latency masking rules:
+ *  - rounds are pre-armed in the background while the previous one is played;
+ *  - only the buzzer → reveal step blocks the game (the freeze is diegetic);
+ *  - settlement runs in the background, but round k+1 can only lock after round k settled (contract rule).
+ */
+export class ChainReferee implements Referee {
+  readonly onchain = true;
+  readonly log: MatchLog;
+  private ev = makeEmitter();
+  private matchId: bigint | null = null;
+  private armed = new Map<number, Armed>();
+  private armChain: Promise<unknown> = Promise.resolve();
+  private settles = new Map<number, Promise<void>>();
+  private decrypted = new Map<number, Decrypted>();
+  private user: Hex | null = null;
+
+  constructor(players: number, rounds: number, names: string[]) {
+    this.log = { mode: "chain", contract: CONTRACT_ADDRESS as Hex, players, roundsTotal: rounds, playerNames: names, rounds: [], startedAt: Date.now() };
+  }
+
+  onChange(fn: () => void) {
+    return this.ev.on(fn);
+  }
+  private changed() {
+    saveLog(this.log);
+    this.ev.emit();
+  }
+  private round(i: number): RoundLog {
+    return (this.log.rounds[i] ??= emptyRound(i));
+  }
+  private armedOrThrow(i: number): Armed {
+    const a = this.armed.get(i);
+    if (!a) throw new chain.ChainError("round", `round ${i + 1} is not armed`);
+    return a;
+  }
+
+  async begin() {
+    this.user = (await chain.getSigner()).address;
+    void getFhe().catch(() => undefined); // warm the SDK while the match is created
+    const m = await chain.createMatch(this.log.players, this.log.roundsTotal);
+    this.matchId = m.matchId;
+    this.log.matchId = m.matchId.toString();
+    this.log.createTx = m.hash;
+    this.changed();
+    await this.ensureArmed(0);
+  }
+
+  prearm(index: number) {
+    if (index < this.log.roundsTotal) this.ensureArmed(index).catch(() => undefined); // retried by ensureArmed later
+  }
+
+  /** Arms rounds strictly in order up to `index`. Recorded by the index in the RoundArmed event. */
+  ensureArmed(index: number): Promise<void> {
+    if (this.armed.has(index)) return Promise.resolve();
+    const run = this.armChain.then(async () => {
+      while (!this.armed.has(index)) {
+        const r = await chain.armRound(this.matchId!);
+        const i = Number(r.index);
+        this.armed.set(i, { roundId: r.roundId, floorHandle: r.floorHandle });
+        Object.assign(this.round(i), { roundId: r.roundId.toString(), armTx: r.hash, floorHandle: r.floorHandle });
+        this.round(i).timings.armMs = r.ms;
+        this.changed();
+      }
+    });
+    this.armChain = run.catch(() => undefined);
+    return run;
+  }
+
+  async sabotage(index: number, tiles: readonly [number, number, number]) {
+    const { roundId } = this.armedOrThrow(index);
+    const enc = await encryptSabotage(CONTRACT_ADDRESS as Hex, this.user!, tiles);
+    const r = await chain.sabotage(roundId, enc.handles, enc.proof);
+    Object.assign(this.round(index), { sabotaged: true, sabotageTx: r.hash });
+    this.round(index).timings.sabotageMs = r.ms;
+    this.changed();
+  }
+
+  async scan(index: number, row: number) {
+    const { roundId } = this.armedOrThrow(index);
+    const entry = { row } as RoundLog["scans"][number];
+    this.round(index).scans.push(entry);
+    this.changed();
+    const t0 = performance.now();
+    try {
+      const s = await chain.scanRow(roundId, row);
+      entry.tx = s.hash;
+      this.changed();
+      const d = await publicDecryptWithRetry(s.rowHandle);
+      entry.bits = Number(d.value & 0xffn);
+      entry.ms = performance.now() - t0;
+      this.changed();
+      return entry.bits;
+    } catch (e) {
+      entry.error = chain.shortError(e);
+      this.changed();
+      throw e;
+    }
+  }
+
+  async lock(index: number, positions: number[], coins: number[]) {
+    const { roundId } = this.armedOrThrow(index);
+    if (index > 0) await this.settle(index - 1); // contract: rounds lock strictly in order
+    const r = await chain.lockRound(roundId, positions, coins);
+    Object.assign(this.round(index), { lockTx: r.hash, positions, coins, floorHandle: r.floorHandle });
+    this.round(index).timings.lockMs = r.ms;
+    this.changed();
+  }
+
+  async reveal(index: number) {
+    const cached = this.decrypted.get(index);
+    if (cached) return cached.value;
+    const { floorHandle } = this.armedOrThrow(index);
+    const d = await publicDecryptWithRetry(floorHandle);
+    this.decrypted.set(index, d);
+    this.round(index).revealedFloor = d.value.toString();
+    this.round(index).timings.decryptMs = d.ms;
+    this.changed();
+    return d.value;
+  }
+
+  settle(index: number): Promise<void> {
+    const existing = this.settles.get(index);
+    if (existing) return existing;
+    const p = (async () => {
+      const { roundId } = this.armedOrThrow(index);
+      const d = this.decrypted.get(index) ?? (await this.reveal(index), this.decrypted.get(index)!);
+      const r = await chain.settleRound(roundId, d.abi, d.proof);
+      Object.assign(this.round(index), {
+        settleTx: r.hash,
+        fellMaskChain: r.fellMask,
+        scoresChain: r.scores,
+        revealedFloor: r.floor.toString(),
+        settleError: undefined,
+      });
+      this.round(index).timings.settleMs = r.ms;
+      this.changed();
+    })();
+    this.settles.set(index, p);
+    p.catch((e) => {
+      this.settles.delete(index); // allow retry
+      this.round(index).settleError = chain.shortError(e);
+      this.changed();
+    });
+    return p;
+  }
+}
+
+/**
+ * After a refresh: anything locked but not settled is settled now (settlement is permissionless).
+ * Returns the number of rounds that were settled.
+ */
+export async function resumeSettlement(log: MatchLog, onUpdate: () => void): Promise<number> {
+  if (log.mode !== "chain") return 0;
+  let n = 0;
+  for (const r of log.rounds) {
+    if (!r.lockTx || r.settleTx || !r.roundId) continue;
+    const roundId = BigInt(r.roundId);
+    const state = await chain.readRound(roundId);
+    if (state.state === 3) {
+      Object.assign(r, { revealedFloor: state.revealedFloor.toString(), fellMaskChain: state.fellMask });
+    } else if (state.state === 2) {
+      const handle = await chain.readFloorHandle(roundId);
+      const d = await publicDecryptWithRetry(handle);
+      const s = await chain.settleRound(roundId, d.abi, d.proof);
+      Object.assign(r, { settleTx: s.hash, fellMaskChain: s.fellMask, scoresChain: s.scores, revealedFloor: s.floor.toString() });
+      n++;
+    }
+    saveLog(log);
+    onUpdate();
+  }
+  return n;
+}
