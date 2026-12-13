@@ -103,3 +103,12 @@ describe("/api/fund", () => {
     expect((await call({ address: addr(9) })).body.error).toBe("funder_not_configured");
   });
 });
+
+describe("normalizeKey", () => {
+  it("accepts keys pasted without 0x, with quotes or whitespace; rejects anything else", async () => {
+    const { normalizeKey } = await import("../api/fund");
+    const hex = "ab".repeat(32);
+    for (const raw of [`0x${hex}`, hex, ` ${hex}\n`, `"0x${hex}"`, `'${hex}'`]) expect(normalizeKey(raw)).toBe(`0x${hex}`);
+    for (const raw of [undefined, "", "0x123", `0x${hex}00`, "zz".repeat(32)]) expect(normalizeKey(raw)).toBeNull();
+  });
+});

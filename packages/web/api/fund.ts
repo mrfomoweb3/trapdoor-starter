@@ -46,8 +46,8 @@ export default async function handler(req: Req, res: Res) {
   if (typeof address !== "string" || !isAddress(address)) return res.status(400).json({ error: "bad_address" });
   if (!originAllowed(req.headers)) return res.status(403).json({ error: "origin" });
 
-  const funderKey = process.env.FUNDER_PRIVATE_KEY;
-  if (!funderKey || !/^0x[0-9a-fA-F]{64}$/.test(funderKey)) return res.status(503).json({ error: "funder_not_configured" });
+  const funderKey = normalizeKey(process.env.FUNDER_PRIVATE_KEY);
+  if (!funderKey) return res.status(503).json({ error: "funder_not_configured" });
 
   const fwd = req.headers["x-forwarded-for"];
   const ip = (Array.isArray(fwd) ? fwd[0] : fwd ?? "").split(",")[0].trim() || "unknown";
@@ -85,4 +85,11 @@ export default async function handler(req: Req, res: Res) {
   } finally {
     inFlight.delete(key);
   }
+}
+
+/** Hosting dashboards make it easy to paste a key without 0x, with quotes or with a trailing newline. */
+export function normalizeKey(raw: string | undefined): `0x${string}` | null {
+  const k = (raw ?? "").trim().replace(/^["']|["']$/g, "").trim();
+  const hex = k.startsWith("0x") || k.startsWith("0X") ? k.slice(2) : k;
+  return /^[0-9a-fA-F]{64}$/.test(hex) ? `0x${hex}` : null;
 }

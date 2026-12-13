@@ -6,7 +6,7 @@ Copy-paste source for the submission form. Fields marked **TODO** need a value o
 |---|---|
 | Project name | Trapdoor |
 | Team | **TODO** |
-| Live URL | **TODO** (Vercel) |
+| Live URL | https://trapdoor.mrfomolabs.xyz/ |
 | GitHub repo (public) | https://github.com/mrfomoweb3/trapdoor-starter (make public before submitting) |
 | Contract (Sepolia, verified) | `0x67D39E4af78adceAcdB3619De926365583243ba6` [verified source](https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6#code) |
 | Video (3 min, real person) | **TODO** |
