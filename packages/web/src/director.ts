@@ -8,6 +8,9 @@ import { botInput, botSabotageTiles, PERSONALITIES } from "./game/bots";
 import { connectedPads, endTick, IDLE, read, rumble, type Device, type PlayerInput } from "./game/input";
 import { stepParticles, stepPlay } from "./game/physics";
 import { render, type View } from "./game/render";
+import { DeferredReferee } from "./chain/deferred";
+import { friendlyError, fundErrorTitle } from "./ui/errors";
+import type { Renderer3D } from "./game/render3d";
 import { applyFloor, pickLoser, winners } from "./game/rules";
 import { SabotagePicker } from "./game/sabotage";
 import { makePlayer, makeWorld, resetRound, tileCenter, tileOf, type World } from "./game/world";
@@ -63,10 +66,15 @@ export class Director {
   private lastLog: MatchLog | null = loadLog();
   private forcePractice = false;
   private lastBeat = 0;
+  /** A solo match created onchain in the background while the title screen is up (hides ~40s of setup). */
+  private prepared: { ref: Referee; ready: Promise<void> } | null = null;
   private unsubReferee: (() => void) | null = null;
+  /** Set once the three.js board has loaded; until then (or without WebGL) the 2D board draws. */
+  renderer3d: Renderer3D | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private gate: Gate) {
     gate.onChange(() => {
+      if (gate.status === "ready") this.prepareSolo();
       // Patch only the status line: rebuilding the title panel would re-trigger the largest paint (LCP).
       const status = document.querySelector<HTMLElement>("#overlay .title .status");
       if (this.phase === "title" && status && !this.verifyOpen) status.textContent = gate.describe();
@@ -220,6 +228,7 @@ export class Director {
     this.world = makeWorld([]);
     this.slots = [null, null, null, null];
     this.setPhase("title");
+    this.prepareSolo();
   }
 
   private openLobby() {
@@ -269,12 +278,44 @@ export class Director {
     return players;
   }
 
+  /** Solo is the judges' path: create its match and arm the first floors before anyone presses a key. */
+  private prepareSolo() {
+    if (this.prepared || this.forcePractice || this.gate.status !== "ready") return;
+    void this.gate.ready().then((boot) => {
+      if (this.prepared) return;
+      const ref = boot.makeReferee(4, 5, []);
+      const ready = ref.begin().then(() => ref.ensureArmed(0)).then(() => ref.prearm(1));
+      this.prepared = { ref, ready };
+      ready.catch(() => {
+        if (this.prepared?.ref === ref) this.prepared = null; // fall back to creating one on demand
+      });
+    });
+  }
+
+  private takePrepared(names: string[]): { ref: Referee; ready: Promise<void> } | null {
+    const p = this.prepared;
+    if (!p || this.totalPlayers !== 4 || this.roundsTotal !== 5) return null;
+    this.prepared = null;
+    p.ref.log.playerNames = names;
+    return p;
+  }
+
   private async startMatch() {
     const g = ++this.gen;
     this.detachReferee();
     this.world = makeWorld(this.buildPlayers());
     const names = this.players.map((p) => p.name);
     const practice = this.forcePractice || this.gate.status === "disabled";
+
+    // Onchain, round 1 starts at once: the match is created and its floor armed while it's played
+    // (PRD A3: first visit → playing ≤20s). The buzzer waits for the chain if it has to.
+    const ready = practice ? null : this.takePrepared(names);
+    if (ready) {
+      this.attachReferee(ready.ref);
+      ready.ready.catch((e) => g === this.gen && this.showStartError(e));
+      void this.beginRound(0);
+      return;
+    }
 
     if (practice) {
       this.attachReferee(new PracticeReferee(this.totalPlayers, this.roundsTotal, names));
@@ -283,45 +324,46 @@ export class Director {
       return;
     }
 
-    this.setPhase("connecting");
-    this.waitSince = performance.now();
-    try {
-      const boot = await this.gate.ready();
-      if (g !== this.gen) return;
-      this.refreshOverlay();
-      this.attachReferee(boot.makeReferee(this.totalPlayers, this.roundsTotal, names));
-      await this.referee!.begin();
-      if (g !== this.gen) return;
-      void this.beginRound(0);
-    } catch (e) {
-      if (g !== this.gen) return;
-      const code = (e as { code?: string })?.code ?? this.gate.error;
-      const funding = this.gate.status === "failed";
-      this.showError({
-        title: funding ? "The referee is out of gas" : "Couldn't start the match onchain",
-        body: funding ? fundErrorText(code) : `Sepolia didn't respond (${(e as Error)?.message ?? "unknown error"}). Try again, or play a practice match (not onchain).`,
-        primary: [
-          "Try again",
-          () => {
-            if (funding) this.gate.retry();
-            void this.startMatch();
-          },
-        ],
-        secondary: [
-          "Practice (not onchain)",
-          () => {
-            this.forcePractice = true;
-            void this.startMatch();
-          },
-        ],
-      });
-    }
+    const ref = new DeferredReferee(
+      async () => (await this.gate.ready()).makeReferee(this.totalPlayers, this.roundsTotal, names),
+      this.totalPlayers,
+      this.roundsTotal,
+      names,
+    );
+    this.attachReferee(ref);
+    ref.started.catch((e) => g === this.gen && this.showStartError(e));
+    void this.beginRound(0);
+  }
+
+  /** The chain couldn't start (funding, RPC): say so now, rather than at the buzzer. */
+  private showStartError(e: unknown) {
+    console.warn("[trapdoor] chain start failed:", e);
+    const code = (e as { code?: string })?.code ?? this.gate.error;
+    const funding = this.gate.status === "failed";
+    this.showError({
+      title: funding ? fundErrorTitle(code ?? "") : "Couldn't start the match onchain",
+      body: funding ? fundErrorText(code ?? "") : `${friendlyError(e)}. Try again, or play a practice match (not onchain).`,
+      primary: [
+        "Try again",
+        () => {
+          if (funding) this.gate.retry();
+          void this.startMatch();
+        },
+      ],
+      secondary: [
+        "Practice (not onchain)",
+        () => {
+          this.forcePractice = true;
+          void this.startMatch();
+        },
+      ],
+    });
   }
 
   private attachReferee(r: Referee) {
     this.referee = r;
     this.lastLog = r.log;
-    if (r.onchain) saveLog(r.log);
+    if (r.onchain) r.activate?.();
     // live badge / Verify panel updates as txs land
     this.unsubReferee = r.onChange(() => {
       if (this.verifyOpen || this.phase === "results") this.refreshOverlay();
@@ -342,6 +384,12 @@ export class Director {
     this.round = k;
     resetRound(this.world);
     this.locked = false;
+    if (k === 0) {
+      // Round 1 is played while its floor is minted; lock/scan wait for it, and a failure shows at the buzzer.
+      ref.ensureArmed(0).catch(() => undefined);
+      ref.prearm(1);
+      return this.setPhase("countdown");
+    }
     this.setPhase("arming");
     this.waitSince = performance.now();
     try {
@@ -371,24 +419,27 @@ export class Director {
     this.setPhase("sab-pick");
   }
 
+  /**
+   * The encrypted traps are sent in the background (encrypt + ZK proof + tx takes ~30s on Sepolia) and play
+   * starts after a short beat. Scans and the lock wait for the sabotage, as the contract requires.
+   */
   private async sendSabotage(tiles: [number, number, number]) {
     const g = this.gen;
+    const k = this.round;
     this.picker = null;
     this.setPhase("sab-send");
-    this.waitSince = performance.now();
-    try {
-      await Promise.all([this.referee!.sabotage(this.round, tiles), wait(3000)]);
-    } catch (e) {
-      if (g !== this.gen) return;
-      return this.showError({
-        title: "Sabotage didn't go through",
-        body: `The encrypted traps couldn't be merged (${(e as Error).message}).`,
-        primary: ["Try again", () => void this.sendSabotage(tiles)],
-        secondary: ["Skip sabotage", () => this.setPhase("countdown")],
-      });
-    }
-    if (g !== this.gen) return;
-    this.waitSince = null;
+    this.referee!.sabotage(k, tiles).then(
+      () => {
+        if (g === this.gen && this.referee?.onchain) toast("Sabotage merged into the encrypted floor ✓", "good");
+      },
+      (e: unknown) => {
+        if (g !== this.gen) return;
+        // Honest fallback: the round goes on without the extra traps rather than stalling everyone.
+        toast(`Sabotage didn't reach the chain (${friendlyError(e)}). This round has no extra traps.`, "bad", 6000);
+      },
+    );
+    await wait(1800);
+    if (g !== this.gen || this.round !== k) return;
     this.setPhase("countdown");
   }
 
@@ -441,9 +492,10 @@ export class Director {
       this.startDrop(floor);
     } catch (e) {
       if (g !== this.gen) return;
+      console.warn("[trapdoor] buzzer/reveal failed:", e);
       this.showError({
         title: this.locked ? "The floor is taking its time" : "The buzzer didn't reach the chain",
-        body: `${(e as Error).message}. Your positions are ${this.locked ? "already locked onchain" : "saved"}; nothing is lost.`,
+        body: `${friendlyError(e)}. Your positions are ${this.locked ? "already locked onchain" : "saved"}; nothing is lost.`,
         primary: [
           "Try again",
           () => {
@@ -494,6 +546,7 @@ export class Director {
     if (this.round + 1 >= this.roundsTotal) {
       sfx.win();
       this.setPhase("end");
+      this.prepareSolo(); // a rematch starts instantly too
     } else void this.beginRound(this.round + 1);
   }
 
@@ -663,13 +716,14 @@ export class Director {
       dim: !inGame || this.phase === "sab-look" || this.phase === "paused",
       confetti: this.phase === "end",
     };
-    render(this.canvas, this.world, view);
+    if (this.renderer3d) this.renderer3d(this.world, view);
+    else render(this.canvas, this.world, view);
 
     const waiting = this.waitSince !== null && performance.now() - this.waitSince > SLOW_CHAIN_MS;
     let banner = "";
     if (this.phase === "countdown") banner = String(Math.max(1, Math.ceil(COUNTDOWN_SECONDS - this.phaseT)));
     else if (this.phase === "play" && this.phaseT < 0.8) banner = "GO!";
-    else if (this.phase === "reveal") banner = this.locked ? "BUZZER! The floor is shaking…" : "BUZZER! Locking positions onchain…";
+    else if (this.phase === "reveal") banner = this.locked ? "Positions locked ✓ · decrypting the floor…" : "BUZZER! Locking positions onchain…";
     else if (this.phase === "drop" && this.dropT < 1.5) banner = "DROP!";
     else if (this.phase === "play") {
       const pending = this.world.scans.find((s) => s.bits === null);

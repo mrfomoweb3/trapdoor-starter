@@ -36,7 +36,6 @@ export type Decrypted = { value: bigint; abi: Hex; proof: Hex; ms: number; attem
 
 /** Public decrypt with retry: the coprocessor/KMS needs a few seconds after the tx is mined. */
 export async function publicDecryptWithRetry(handle: Hex, timeoutMs = 120_000, signal?: AbortSignal): Promise<Decrypted> {
-  const fhe = await getFhe();
   const t0 = performance.now();
   let delay = 1500;
   let attempts = 0;
@@ -44,6 +43,7 @@ export async function publicDecryptWithRetry(handle: Hex, timeoutMs = 120_000, s
     attempts++;
     if (signal?.aborted) throw new Error("aborted");
     try {
+      const fhe = await getFhe(); // inside the loop: a failed SDK init (relayer/key server down) is retried too
       const r = await fhe.publicDecrypt([handle]);
       const key = (Object.keys(r.clearValues).find((k) => k.toLowerCase() === handle.toLowerCase()) ?? handle) as Hex;
       return { value: BigInt(r.clearValues[key] as bigint), abi: r.abiEncodedClearValues, proof: r.decryptionProof, ms: performance.now() - t0, attempts };

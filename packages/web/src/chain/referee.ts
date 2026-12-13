@@ -22,6 +22,11 @@ export interface Referee {
   reveal(index: number): Promise<bigint>;
   /** Proof-verified settlement; may run in the background. */
   settle(index: number): Promise<void>;
+  /**
+   * This is now the match being played: from here on its log is persisted (for the Verify panel and
+   * settle-after-refresh). A referee prepared in the background must not overwrite the live match's log.
+   */
+  activate?(): void;
   /** Subscribe to log changes (Verify panel, badges). */
   onChange(fn: () => void): () => void;
 }

@@ -6,7 +6,7 @@
  *
  * Prints p50/p90 latency and gas per step. Use the kill conditions in PRD §15.
  */
-import { ethers, network } from "hardhat";
+import { ethers, fhevm, network } from "hardhat";
 import { createInstance, SepoliaConfig } from "@zama-fhe/relayer-sdk/node";
 
 type Step = "arm" | "sabotage" | "scanTx" | "scanDecrypt" | "lock" | "revealDecrypt" | "settle";
@@ -48,6 +48,8 @@ async function publicDecryptWithRetry(fhe: Awaited<ReturnType<typeof createInsta
 
 async function main() {
   if (network.name !== "sepolia") throw new Error("Run with --network sepolia");
+  // The FHEVM Hardhat plugin hooks every tx; outside `hardhat test` it must be initialized explicitly.
+  await fhevm.initializeCLIApi();
   const rounds = Number(process.env.SPIKE_ROUNDS ?? 5);
   const [host] = await ethers.getSigners();
   console.log(`host ${host.address}  balance ${ethers.formatEther(await ethers.provider.getBalance(host.address))} ETH`);
@@ -64,14 +66,23 @@ async function main() {
   const fhe = await createInstance({ ...SepoliaConfig, network: process.env.SEPOLIA_RPC_URL! });
 
   const mrc = await (await game.createMatch(2, rounds)).wait();
-  const matchId = await game.matchCount();
+  // Ids come from the tx's own events: a load-balanced RPC can serve a stale matchCount()/roundCount()
+  // right after the receipt (seen on Sepolia: it returned the previous match and broke round 3).
+  const eventArg = (rc: any, name: string, arg: string) => {
+    for (const log of rc!.logs) {
+      const parsed = game.interface.parseLog(log);
+      if (parsed?.name === name) return parsed.args[arg] as bigint;
+    }
+    throw new Error(`${name} event missing`);
+  };
+  const matchId = eventArg(mrc, "MatchCreated", "matchId");
   console.log(`match ${matchId} (createMatch gas ${mrc!.gasUsed})`);
 
   for (let i = 0; i < rounds; i++) {
     console.log(`\n--- round ${i + 1}/${rounds}`);
     const arm = await timed("arm", async () => (await game.armRound(matchId)).wait());
     recordGas("arm", arm!.gasUsed);
-    const roundId = await game.roundCount();
+    const roundId = eventArg(arm, "RoundArmed", "roundId");
 
     const tiles = [9, 27, 54];
     const sab = await timed("sabotage", async () => {
@@ -96,7 +107,9 @@ async function main() {
     const settle = await timed("settle", async () => (await game.settleRound(roundId, floor.abi, floor.proof)).wait());
     recordGas("settle", settle!.gasUsed);
 
-    const r = await game.getRound(roundId);
+    // Read the result from the settle receipt's RoundSettled event, not getRound(): a lagging RPC node
+    // can still serve the pre-settlement round (fellMask 0) right after the receipt.
+    const r = { fellMask: eventArg(settle, "RoundSettled", "fellMask") };
     let expected = 0;
     positions.forEach((p, idx) => {
       if ((floor.value >> BigInt(p)) & 1n) expected |= 1 << idx;

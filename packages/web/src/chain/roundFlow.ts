@@ -22,7 +22,13 @@ export class ChainReferee implements Referee {
   private armChain: Promise<unknown> = Promise.resolve();
   private settles = new Map<number, Promise<void>>();
   private decrypted = new Map<number, Decrypted>();
+  // Sabotage runs in the background (encrypt + ZK proof + tx ≈ 30s on Sepolia). The contract only
+  // allows it before any scan, so scans and the lock of that round wait for it, not the whole game.
+  private sabotages = new Map<number, Promise<void>>();
   private user: Hex | null = null;
+  private created: Promise<void> | null = null;
+  private begun = false;
+  private active = false;
 
   constructor(players: number, rounds: number, names: string[]) {
     this.log = { mode: "chain", contract: CONTRACT_ADDRESS as Hex, players, roundsTotal: rounds, playerNames: names, rounds: [], startedAt: Date.now() };
@@ -31,8 +37,12 @@ export class ChainReferee implements Referee {
   onChange(fn: () => void) {
     return this.ev.on(fn);
   }
-  private changed() {
+  activate() {
+    this.active = true;
     saveLog(this.log);
+  }
+  private changed() {
+    if (this.active) saveLog(this.log); // a match prepared in the background must not clobber the live one
     this.ev.emit();
   }
   private round(i: number): RoundLog {
@@ -43,8 +53,23 @@ export class ChainReferee implements Referee {
     if (!a) throw new chain.ChainError("round", `round ${i + 1} is not armed`);
     return a;
   }
+  /** Round 1 may still be arming while it's played; anything that needs its id waits here. */
+  private async armedRound(i: number): Promise<Armed> {
+    await this.ensureArmed(i);
+    return this.armedOrThrow(i);
+  }
 
-  async begin() {
+  begin(): Promise<void> {
+    this.begun = true;
+    // A failed create (RPC down) is forgotten, so the next call after "Try again" creates the match afresh.
+    this.created ??= this.create().catch((e) => {
+      this.created = null;
+      throw e;
+    });
+    return this.created;
+  }
+
+  private async create() {
     this.user = (await chain.getSigner()).address;
     void getFhe().catch(() => undefined); // warm the SDK while the match is created
     const m = await chain.createMatch(this.log.players, this.log.roundsTotal);
@@ -52,7 +77,7 @@ export class ChainReferee implements Referee {
     this.log.matchId = m.matchId.toString();
     this.log.createTx = m.hash;
     this.changed();
-    await this.ensureArmed(0);
+    // Round 1 is armed by the caller (prearm / ensureArmed); scan, sabotage and lock wait for it themselves.
   }
 
   prearm(index: number) {
@@ -62,6 +87,11 @@ export class ChainReferee implements Referee {
   /** Arms rounds strictly in order up to `index`. Recorded by the index in the RoundArmed event. */
   ensureArmed(index: number): Promise<void> {
     if (this.armed.has(index)) return Promise.resolve();
+    if (this.matchId === null) {
+      // taken before createMatch confirmed: wait for it (a failed create rejects here too)
+      if (!this.begun) return Promise.reject(new chain.ChainError("round", "the match isn't created yet"));
+      return this.begin().then(() => this.ensureArmed(index));
+    }
     const run = this.armChain.then(async () => {
       while (!this.armed.has(index)) {
         const r = await chain.armRound(this.matchId!);
@@ -76,22 +106,33 @@ export class ChainReferee implements Referee {
     return run;
   }
 
-  async sabotage(index: number, tiles: readonly [number, number, number]) {
-    const { roundId } = this.armedOrThrow(index);
-    const enc = await encryptSabotage(CONTRACT_ADDRESS as Hex, this.user!, tiles);
-    const r = await chain.sabotage(roundId, enc.handles, enc.proof);
-    Object.assign(this.round(index), { sabotaged: true, sabotageTx: r.hash });
-    this.round(index).timings.sabotageMs = r.ms;
-    this.changed();
+  sabotage(index: number, tiles: readonly [number, number, number]): Promise<void> {
+    const p = (async () => {
+      const { roundId } = await this.armedRound(index);
+      const t0 = performance.now();
+      const enc = await encryptSabotage(CONTRACT_ADDRESS as Hex, this.user!, tiles);
+      const r = await chain.sabotage(roundId, enc.handles, enc.proof);
+      Object.assign(this.round(index), { sabotaged: true, sabotageTx: r.hash });
+      this.round(index).timings.sabotageMs = performance.now() - t0;
+      this.changed();
+    })();
+    this.sabotages.set(index, p);
+    return p;
+  }
+
+  /** Waits for a pending sabotage of this round. A failed sabotage doesn't block the round. */
+  private async sabotageSettled(index: number) {
+    await this.sabotages.get(index)?.catch(() => undefined);
   }
 
   async scan(index: number, row: number) {
-    const { roundId } = this.armedOrThrow(index);
     const entry = { row } as RoundLog["scans"][number];
     this.round(index).scans.push(entry);
     this.changed();
     const t0 = performance.now();
     try {
+      const { roundId } = await this.armedRound(index);
+      await this.sabotageSettled(index); // contract: sabotage must land before any scan
       const s = await chain.scanRow(roundId, row);
       entry.tx = s.hash;
       this.changed();
@@ -108,9 +149,13 @@ export class ChainReferee implements Referee {
   }
 
   async lock(index: number, positions: number[], coins: number[]) {
-    const { roundId } = this.armedOrThrow(index);
+    const { roundId } = await this.armedRound(index);
     if (index > 0) await this.settle(index - 1); // contract: rounds lock strictly in order
+    await this.sabotageSettled(index);
     const r = await chain.lockRound(roundId, positions, coins);
+    // Sabotage replaces the floor ciphertext, and lock makes only the *current* floor publicly decryptable,
+    // so reveal and settle must use the handle from RoundLocked, not the one from arming.
+    this.armed.set(index, { roundId, floorHandle: r.floorHandle });
     Object.assign(this.round(index), { lockTx: r.hash, positions, coins, floorHandle: r.floorHandle });
     this.round(index).timings.lockMs = r.ms;
     this.changed();

@@ -67,6 +67,7 @@ export class Gate {
 export function fundErrorText(code: string): string {
   if (code === "rate_limited") return "Too many new players from your network this hour. Try again later, or play practice mode.";
   if (code === "funder_empty" || code === "funder_not_configured") return "The referee is out of gas. Try again in a minute.";
-  if (code === "network" || code === "rpc_error") return "Couldn't reach Sepolia. Check your connection and try again.";
+  if (code === "network" || code === "rpc_error") return "Check your connection and try again, or play practice mode.";
+  if (code === "origin") return "This copy of the game isn't allowed to request test gas. Open the official link, or play practice mode.";
   return "The referee is out of gas. Try again in a minute.";
 }

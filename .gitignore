@@ -3,3 +3,6 @@ node_modules
 .env.local
 .DS_Store
 .impeccable
+
+# third-party agent skills (installed locally, not part of the game)
+.claude/skills/

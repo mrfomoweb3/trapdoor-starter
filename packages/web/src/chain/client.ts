@@ -56,11 +56,17 @@ async function write(step: WriteName, args: readonly unknown[]): Promise<{ hash:
   const t0 = performance.now();
   const send = sendChain.then(async () => {
     const params = { address: CONTRACT_ADDRESS as Hex, abi: trapdoorAbi, functionName: step, args, account: signer!, chain: sepolia } as never;
-    let gas: bigint;
-    try {
-      gas = await publicClient.estimateContractGas(params);
-    } catch (e) {
-      throw new ChainError(step, shortError(e));
+    // A load-balanced RPC can answer from a node a block behind (seen on Sepolia), so an estimate that
+    // depends on the tx we just confirmed (e.g. lockRound after settleRound) may revert spuriously.
+    // Retry briefly before treating the revert as real.
+    let gas: bigint | undefined;
+    for (let attempt = 0; gas === undefined; attempt++) {
+      try {
+        gas = await publicClient.estimateContractGas(params);
+      } catch (e) {
+        if (attempt >= 4) throw new ChainError(step, shortError(e));
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+      }
     }
     return wallet!.writeContract({ ...(params as object), gas: (gas * 125n) / 100n } as never) as Promise<Hex>;
   });
@@ -71,7 +77,7 @@ async function write(step: WriteName, args: readonly unknown[]): Promise<{ hash:
   } catch (e) {
     throw e instanceof ChainError ? e : new ChainError(step, shortError(e));
   }
-  const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000, pollingInterval: 1_500 }).catch((e) => {
+  const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000, pollingInterval: 1_000 }).catch((e) => {
     throw new ChainError(step, shortError(e), hash);
   });
   if (receipt.status !== "success") throw new ChainError(step, "transaction reverted", hash);
