@@ -1,6 +1,6 @@
 {
   "chainId": 11155111,
-  "address": "0x67D39E4af78adceAcdB3619De926365583243ba6",
-  "deployTx": "",
-  "deployBlock": 0
+  "address": "0x6F018aB70630d849B8CD2a738E31C01A50644e88",
+  "deployTx": "0xb96de4d62ce1c47f1eb0551d9ea891b2f56cb945817cb5704c96a0f16f9bcd39",
+  "deployBlock": 12331390
 }

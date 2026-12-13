@@ -3,7 +3,29 @@ import { deviceLabel, type Device } from "../game/input";
 import type { Player } from "../game/world";
 import { h } from "./dom";
 
-export function titleScreen(o: { status: string; onSolo: () => void; onCouch: () => void; onHow: () => void; onVerify: (() => void) | null }) {
+export type Stash = { state: "hidden" | "loading" | "shown" | "error"; value?: bigint; onReveal: () => void } | null;
+
+/** The device's ERC-7984 Trapdoor Coin balance: encrypted onchain, decryptable by this key only. */
+export function stashLine(s: Stash) {
+  if (!s) return null;
+  const text =
+    s.state === "shown"
+      ? `Your stash: ${s.value} TDC. Only you can see this number.`
+      : s.state === "loading"
+        ? "Decrypting your stash privately…"
+        : s.state === "error"
+          ? "Couldn't decrypt your stash. Try again."
+          : "Your Trapdoor Coin stash is encrypted onchain.";
+  return h(
+    "p",
+    { class: "stash", role: "status" },
+    "🔒 ",
+    text,
+    s.state === "hidden" || s.state === "error" ? h("button", { class: "ghost small", onclick: s.onReveal }, "Reveal privately") : null,
+  );
+}
+
+export function titleScreen(o: { status: string; onSolo: () => void; onCouch: () => void; onHow: () => void; onVerify: (() => void) | null; stash: Stash }) {
   return h(
     "div",
     { class: "panel title", role: "dialog", "aria-label": "Trapdoor" },
@@ -18,6 +40,7 @@ export function titleScreen(o: { status: string; onSolo: () => void; onCouch: ()
       h("button", { class: "ghost", onclick: o.onHow }, "How to play"),
       o.onVerify ? h("button", { class: "ghost", onclick: o.onVerify }, "Verify last match") : null,
     ),
+    stashLine(o.stash),
     h("p", { class: "status", role: "status" }, o.status),
   );
 }
@@ -35,6 +58,7 @@ export function howTo(extra?: Node | string) {
       h("li", {}, "Pick up a green scanner and press X · E · Right Shift: your row lights up red ✕ (trap) or green ✓ (safe)."),
       h("li", {}, "BUZZER: everyone freezes. Stand on a trapdoor and you drop. Survivors get +3 plus their coins."),
       h("li", {}, "Lose a round and you secretly add 3 trapdoors to the next floor."),
+      h("li", {}, "Every floor also hides an encrypted coin chest. If player 1 survives, it goes into your Trapdoor Coin stash, which only you can decrypt."),
     ),
     h("p", { class: "muted" }, "Move: left stick · WASD · Arrow keys. Pause: Start · Esc."),
     extra ? h("div", { class: "howto-extra", role: "status" }, extra) : null,
@@ -130,6 +154,7 @@ export function resultsScreen(o: {
   onNext: () => void;
   onVerify: () => void;
   last: boolean;
+  chest: "won" | "pending" | null;
 }) {
   const badge =
     o.verified === "yes"
@@ -164,6 +189,11 @@ export function resultsScreen(o: {
         ),
       ),
     ),
+    o.chest === "won"
+      ? h("p", { class: "stash" }, "🔒 Player 1 survived: this floor's hidden chest (1–16 TDC) went into your encrypted stash.")
+      : o.chest === "pending"
+        ? h("p", { class: "stash muted" }, "🔒 Player 1 survived: the hidden chest is added when the round settles onchain.")
+        : null,
     h(
       "div",
       { class: "buttons row" },
@@ -173,7 +203,7 @@ export function resultsScreen(o: {
   );
 }
 
-export function matchEndScreen(o: { players: Player[]; winners: number[]; onAgain: () => void; onTitle: () => void; onVerify: () => void }) {
+export function matchEndScreen(o: { players: Player[]; winners: number[]; onAgain: () => void; onTitle: () => void; onVerify: () => void; stash: Stash }) {
   const names = o.winners.map((i) => o.players[i].name).join(" & ");
   const sorted = [...o.players].sort((a, b) => b.total - a.total);
   return h(
@@ -181,6 +211,7 @@ export function matchEndScreen(o: { players: Player[]; winners: number[]; onAgai
     { class: "panel results", role: "dialog", "aria-label": "Match over" },
     h("h1", {}, o.winners.length > 1 ? `${names} share the win!` : `${names} wins!`),
     h("ol", { class: "final" }, ...sorted.map((p) => h("li", { style: `color:${PLAYER_COLORS[p.slot].fill}` }, `${PLAYER_COLORS[p.slot].mark} ${p.name}: ${p.total}`))),
+    stashLine(o.stash),
     h(
       "div",
       { class: "buttons row" },

@@ -16,7 +16,7 @@ import { SabotagePicker } from "./game/sabotage";
 import { makePlayer, makeWorld, resetRound, tileCenter, tileOf, type World } from "./game/world";
 import { show } from "./ui/dom";
 import { renderHud } from "./ui/hud";
-import { card, howTo, lobbyScreen, lookAway, matchEndScreen, modal, resultsScreen, titleScreen } from "./ui/screens";
+import { card, howTo, lobbyScreen, lookAway, matchEndScreen, modal, resultsScreen, titleScreen, type Stash } from "./ui/screens";
 import { toast } from "./ui/toast";
 import { verifyPanel } from "./ui/verify";
 
@@ -116,6 +116,7 @@ export class Director {
             onCouch: () => this.openLobby(),
             onHow: () => this.setPhase("how"),
             onVerify: this.lastLog ? () => this.openVerify() : null,
+            stash: this.stash(),
           }),
         );
       case "how":
@@ -172,6 +173,7 @@ export class Director {
             players: p,
             verified: this.verifiedState(this.round),
             last: this.round + 1 >= this.roundsTotal,
+            chest: this.chestState(this.round),
             onNext: () => this.next(),
             onVerify: () => this.openVerify(),
           }),
@@ -181,6 +183,7 @@ export class Director {
           matchEndScreen({
             players: p,
             winners: winners(p),
+            stash: this.stash(),
             onAgain: () => this.rematch(),
             onTitle: () => this.toTitle(),
             onVerify: () => this.openVerify(),
@@ -189,6 +192,41 @@ export class Director {
       case "error":
         return show(this.error ? modal(this.error) : null);
     }
+  }
+
+  // ------------------------------------------------------------------ ERC-7984 stash
+
+  private stashState: { state: "hidden" | "loading" | "shown" | "error"; value?: bigint } = { state: "hidden" };
+
+  /** Shown only when the chain is on: the stash lives in the contract, under this device's key. */
+  private stash(): Stash {
+    if (this.gate.status === "disabled") return null;
+    return { ...this.stashState, onReveal: () => this.revealStash() };
+  }
+
+  private revealStash() {
+    if (this.stashState.state === "loading") return;
+    this.stashState = { state: "loading" };
+    this.refreshOverlay();
+    this.gate
+      .ready()
+      .then((boot) => boot.revealStash())
+      .then((value) => (this.stashState = { state: "shown", value }))
+      .catch((e) => {
+        console.warn("[trapdoor] stash reveal failed:", e);
+        this.stashState = { state: "error" };
+      })
+      .finally(() => {
+        if (this.phase === "title" || this.phase === "end") this.refreshOverlay();
+      });
+  }
+
+  /** Player 1 (the host's own player) survived an onchain round: its hidden chest is minted at settlement. */
+  private chestState(i: number): "won" | "pending" | null {
+    if (!this.referee?.onchain || this.players[0]?.fell) return null;
+    const r = this.referee.log.rounds[i];
+    if (r?.settleTx) this.stashState = { state: "hidden" }; // a new chest landed: the shown number is stale
+    return r?.settleTx ? "won" : "pending";
   }
 
   private get players() {

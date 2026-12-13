@@ -150,3 +150,14 @@ export async function readMatch(matchId: bigint) {
 export async function balanceOf(address: Hex): Promise<bigint> {
   return publicClient.getBalance({ address });
 }
+
+/** The holder's encrypted Trapdoor Coin (ERC-7984) balance handle; 0x00… if they never earned a chest. */
+export async function readStashHandle(holder: Hex): Promise<Hex> {
+  return (await publicClient.readContract({ address: CONTRACT_ADDRESS as Hex, abi: trapdoorAbi, functionName: "confidentialBalanceOf", args: [holder] })) as Hex;
+}
+
+/** EIP-712 signature for a Zama user-decryption request. The session key signs silently; `?wallet=1` asks the wallet. */
+export async function signTyped(typedData: Record<string, unknown>): Promise<Hex> {
+  await getSigner();
+  return wallet!.signTypedData({ ...(typedData as object), account: signer! } as never);
+}

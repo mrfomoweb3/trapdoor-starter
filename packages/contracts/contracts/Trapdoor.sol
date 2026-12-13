@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {FHE, ebool, euint8, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
+import {ERC7984} from "@openzeppelin/confidential-contracts/token/ERC7984/ERC7984.sol";
 
 /// @title Trapdoor — a real-time couch brawler whose floor nobody can see.
 /// @notice Each round the contract generates an encrypted 8x8 floor (one bit per tile = trapdoor).
@@ -11,8 +12,11 @@ import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 ///         - Scanners reveal exactly one row (8 bits) and nothing else.
 ///         - At the buzzer the host locks player positions onchain, THEN the floor becomes publicly decryptable.
 ///         - Anyone can settle with the KMS decryption proof; the contract verifies it and computes who fell.
+///         - Every round also hides an encrypted coin chest (1..16 Trapdoor Coin). If player 1 survives, the chest is
+///           minted to the host as an ERC-7984 confidential balance: only the host can decrypt it (user decryption).
 /// @dev    The floor ciphertext is only ever ACL-allowed to this contract. No user/host decryption is possible.
-contract Trapdoor is ZamaEthereumConfig {
+///         Chest amounts are only ever ACL-allowed to this contract; the holder can decrypt only their total balance.
+contract Trapdoor is ZamaEthereumConfig, ERC7984 {
     // ---------------------------------------------------------------------
     // Constants
     // ---------------------------------------------------------------------
@@ -23,6 +27,7 @@ contract Trapdoor is ZamaEthereumConfig {
     uint8 public constant MAX_ROUNDS = 15;
     uint8 public constant MAX_COINS = 20;
     uint32 public constant SURVIVE_POINTS = 3;
+    uint64 public constant CHEST_RANGE = 16; // chest = 1 + rand(0..15) TDC; must be a power of two for FHE.randEuint64
 
     // ---------------------------------------------------------------------
     // Types
@@ -55,6 +60,7 @@ contract Trapdoor is ZamaEthereumConfig {
         euint64 floor; // encrypted floor bitmap
         uint8[4] positions; // tile index per player at buzzer
         uint8[4] coins; // host-reported coins per player (labelled offchain-sourced)
+        euint64 chest; // encrypted coin chest, minted to the host if player 1 survives; never decrypted on its own
     }
 
     // ---------------------------------------------------------------------
@@ -75,6 +81,7 @@ contract Trapdoor is ZamaEthereumConfig {
     event ScanRequested(uint256 indexed roundId, uint8 row, bytes32 rowHandle);
     event RoundLocked(uint256 indexed roundId, uint8[] positions, uint8[] coins, bytes32 floorHandle);
     event RoundSettled(uint256 indexed matchId, uint256 indexed roundId, uint64 floor, uint8 fellMask, uint32[4] scores);
+    event ChestClaimed(uint256 indexed matchId, uint256 indexed roundId, address indexed host);
 
     // ---------------------------------------------------------------------
     // Errors
@@ -94,6 +101,8 @@ contract Trapdoor is ZamaEthereumConfig {
         if (_matches[_rounds[roundId].matchId].host != msg.sender) revert NotHost();
         _;
     }
+
+    constructor() ERC7984("Trapdoor Coin", "TDC", "") {}
 
     // ---------------------------------------------------------------------
     // Match lifecycle
@@ -125,6 +134,9 @@ contract Trapdoor is ZamaEthereumConfig {
         r.index = m.roundsArmed;
         r.state = RoundState.Armed;
         r.floor = floor_;
+        euint64 chest_ = FHE.add(FHE.randEuint64(CHEST_RANGE), uint64(1));
+        FHE.allowThis(chest_);
+        r.chest = chest_;
         m.roundsArmed += 1;
 
         emit RoundArmed(matchId, roundId, r.index, FHE.toBytes32(floor_));
@@ -236,6 +248,13 @@ contract Trapdoor is ZamaEthereumConfig {
         m.roundsSettled += 1;
 
         emit RoundSettled(r.matchId, roundId, floor_, fell, m.scores);
+
+        // Player 1 is the host's own player. Surviving earns this round's hidden chest as confidential TDC:
+        // the amount stays encrypted, and only the host can decrypt their running balance.
+        if (fell & 1 == 0) {
+            _mint(m.host, r.chest);
+            emit ChestClaimed(r.matchId, roundId, m.host);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -280,6 +299,10 @@ contract Trapdoor is ZamaEthereumConfig {
 
     function floorHandle(uint256 roundId) external view returns (bytes32) {
         return FHE.toBytes32(_rounds[roundId].floor);
+    }
+
+    function chestHandle(uint256 roundId) external view returns (bytes32) {
+        return FHE.toBytes32(_rounds[roundId].chest);
     }
 
     function scanHandle(uint256 roundId, uint8 row) external view returns (bytes32) {

@@ -9,7 +9,7 @@ Trapdoor is a real-time party game for 1–4 players on one screen. You run, sho
 ## Demo
 
 - **Play now:** https://trapdoor.mrfomolabs.xyz/ (no wallet: open it and press A or Enter)
-- **Contract (Sepolia, verified):** [`0x67D39E4af78adceAcdB3619De926365583243ba6`](https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6#code)
+- **Contract (Sepolia, verified):** [`0x6F018aB70630d849B8CD2a738E31C01A50644e88`](https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88#code)
 - **Video:** _add link_
 
 ![Trapdoor: the moment of the drop](docs/media/postcard-drop.png)
@@ -59,6 +59,7 @@ The game hides the chain latency: a throwaway session key signs in the backgroun
 - **Locked before reveal:** the contract only makes the floor decryptable inside `lockRound`, after positions are committed.
 - **Permissionless, proof-checked settlement:** `settleRound` verifies the KMS proof with `FHE.checkSignatures`. Forged results and replays revert.
 - **No wallet popups:** a session key in the browser is topped up with test ETH by a small serverless function.
+- **Encrypted coin chests (ERC-7984):** every floor also hides a chest of 1–16 Trapdoor Coin (TDC), drawn with `FHE.randEuint64(16)`. If player 1 survives, the chest is minted into the host's confidential balance. The amount is never decrypted on its own, and only the holder can decrypt their total, through Zama's private (user) decryption.
 - **Verify panel:** every round's transactions and the revealed floor, with the result recomputed from onchain data.
 
 ### Why this game, and why it needs FHE
@@ -76,6 +77,7 @@ We designed the game around what FHE does best, instead of adding encryption to 
 | The loser hides 3 secret traps | Computing on encrypted inputs: the browser encrypts, and the contract ORs them into an encrypted floor |
 | Nobody can tell sabotage from bad luck | Ciphertexts look the same whatever they contain, forever |
 | The buzzer freezes everyone first | ACL timing: the floor becomes decryptable only after positions are locked |
+| A hidden coin chest under every floor | ERC-7984 confidential token: encrypted amounts, and a balance only its holder can decrypt (user decryption with an EIP-712 signature) |
 | Anyone can check the result | Public decryption with a KMS proof that the contract verifies |
 
 **Privacy you can feel in 45 seconds.** "Confidential computing" is hard to explain in a slide. In Trapdoor you feel it: you can't peek, your friend can't peek, and when you drop you can open Etherscan and check that the floor was fixed before anyone moved. The fun comes first, and the encryption is what makes the fun fair.
@@ -91,6 +93,20 @@ We designed the game around what FHE does best, instead of adding encryption to 
 | Row scan | Reveals 8 bits of an encrypted 64-bit floor and nothing else: a selective reveal with no trusted party. |
 | Buzzer | Positions are committed **before** the floor becomes decryptable. The contract enforces this order. |
 | Settlement | Anyone can settle with the KMS proof (`FHE.checkSignatures`). The contract itself computes who fell. |
+
+### Requirements checklist (Zama Season 5: Confidential Gaming)
+
+| Requirement | How Trapdoor meets it |
+|---|---|
+| Zama Protocol as the confidentiality layer | `Trapdoor.sol` on FHEVM, with Zama's relayer and KMS |
+| Hidden state stays encrypted onchain | The floor (`euint64`), sabotage tiles (`euint8` inputs) and coin chests (`euint64`) are only ever ACL-allowed to the contract |
+| Only the right players decrypt what concerns them | Scans and the floor are *public* decryptions, allowed only at the right moment (scan, or after the lock). The TDC balance is a *private* decryption: ACL-allowed to its holder alone, tested against other accounts and against public decryption |
+| Onchain, verifiable randomness | `FHE.randEuint64()` for the floor and chests; settlement checks the KMS proof (`FHE.checkSignatures`); Verify panel and `getRound` on Etherscan |
+| ERC-7984 confidential tokens | `Trapdoor` *is* an ERC-7984 token (OpenZeppelin `confidential-contracts` 0.5.3): Trapdoor Coin, TDC |
+| Could not exist on a transparent chain | See [Why this game needs FHE](#why-this-game-and-why-it-needs-fhe): on a public chain the floor, the sabotage and the chest amounts would all be readable |
+| Deployed on Sepolia, full round playable and verifiable | Verified contract below; full 5-round matches settled on the live site |
+
+**One honest limit.** On a couch, all players share one screen and one browser, so the device has one key. The TDC stash therefore belongs to the device's account (the host, whose own player is player 1), not to each person on the couch. Per-person private balances need each player on their own device: that's the online mode on the roadmap.
 
 ### Trust model
 
@@ -109,7 +125,7 @@ You don't need a wallet, a faucet or any test ETH: the game funds its own sessio
 3. When a scanner appears (at 10 s and 25 s), walk over it and press **E**. → "Scanning row N…", then that row shows red ✕ (trap) and green ✓ (safe).
 4. Wait for the buzzer. → "Locking positions onchain…", then "Decrypting the floor…", then the floor drops. The first round can take 30–40 s because Zama's SDK downloads its keys the first time.
 5. On the results screen choose **Verify this round**. → The arm, lock and settle transactions on Etherscan, the revealed floor, and a check that the onchain `fellMask` matches who fell.
-6. Optional: on [Etherscan → Read Contract](https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6#readContract) call `getRound(roundId)`. → `state = 3` (Settled), with `revealedFloor`, `fellMask` and `positions`.
+6. Optional: on [Etherscan → Read Contract](https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88#readContract) call `getRound(roundId)`. → `state = 3` (Settled), with `revealedFloor`, `fellMask` and `positions`.
 
 Add `?practice=1` to the URL for a local practice match. It's clearly labelled as not onchain.
 
@@ -131,8 +147,8 @@ Add `?practice=1` to the URL for a local practice match. It's clearly labelled a
 ### Automated tests
 
 ```bash
-cd packages/contracts && npm ci && npx hardhat test   # 10 passing (FHEVM mock)
-cd ../web && npm ci && npm test                       # 44 passing (vitest)
+cd packages/contracts && npm ci && npx hardhat test   # 13 passing (FHEVM mock)
+cd ../web && npm ci && npm test                       # 45 passing (vitest)
 ```
 
 CI runs both suites on every push, plus `npm audit`, a typecheck, the production build, and a check that no server secret name appears in the built bundle.
@@ -201,7 +217,7 @@ flowchart TD
 |---|---|
 | Frontend | TypeScript, Vite 6, three.js 0.187 (WebGLRenderer), Canvas 2D fallback, Gamepad API, WebAudio |
 | Chain client | viem 2, `@zama-fhe/relayer-sdk` 0.4.5 |
-| Smart contracts | Solidity, `@fhevm/solidity` 0.11, Hardhat 2, `@fhevm/hardhat-plugin` (mock FHEVM for tests) |
+| Smart contracts | Solidity, `@fhevm/solidity` 0.11, OpenZeppelin `confidential-contracts` 0.5.3 (ERC-7984), Hardhat 2, `@fhevm/hardhat-plugin` (mock FHEVM for tests) |
 | Blockchain | Ethereum Sepolia, Zama FHEVM coprocessor, relayer and KMS |
 | Backend | One Vercel serverless function (`api/fund.ts`) |
 | Dev-time graphics | tsl-textures + WebGPURenderer (baked textures), three-gpu-pathtracer (stills) |
@@ -268,7 +284,7 @@ With an empty `src/chain/deployment.json`, the game runs in practice mode.
 packages/
   contracts/
     contracts/Trapdoor.sol      the game contract (encrypted floor, rounds, settlement)
-    test/                       10 tests on the FHEVM mock
+    test/                       12 tests on the FHEVM mock (plus a gas report)
     scripts/                    deploy.ts, spike.ts (Sepolia timing run)
   web/
     src/game/                   loop, input, physics, bots, rules, render3d (three.js), render (2D), audio
@@ -286,7 +302,7 @@ docs/                           submission texts, video script, media
 
 | What | Where |
 |---|---|
-| Contract | `Trapdoor` on Sepolia at [`0x67D39E4af78adceAcdB3619De926365583243ba6`](https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6#code) (source verified) |
+| Contract | `Trapdoor` (also the ERC-7984 token Trapdoor Coin, TDC) on Sepolia at [`0x6F018aB70630d849B8CD2a738E31C01A50644e88`](https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88#code) (source verified) |
 | Web app | Vercel, root directory `packages/web`: https://trapdoor.mrfomolabs.xyz/ |
 
 ```bash
@@ -309,10 +325,13 @@ On Vercel, set `SEPOLIA_RPC_URL` and `FUNDER_PRIVATE_KEY` for the **Production**
 | `lockRound(roundId, positions, coins)` | Commits positions, then makes the floor publicly decryptable. |
 | `settleRound(roundId, abiEncodedCleartexts, decryptionProof)` | Anyone can call it; checks the KMS proof and computes who fell. |
 | `getRound(roundId)` / `getMatch(matchId)` | Read state, `revealedFloor`, `fellMask`, `positions` and scores. |
+| `confidentialBalanceOf(holder)` | ERC-7984: the holder's encrypted TDC balance handle. Only the holder can decrypt it. |
+| `chestHandle(roundId)` | The round's encrypted chest. It is ACL-allowed to the contract only, so nobody can decrypt it. |
+| `confidentialTransfer(to, amount, proof)` | ERC-7984: send TDC with an encrypted amount. |
 
 ## Sepolia timings
 
-From `npm run spike:sepolia` (5 full rounds on Sepolia, public RPC, Dec 2026). Times in ms.
+From `npm run spike:sepolia` (5 full rounds on Sepolia, public RPC, Dec 2026), measured on the first contract version, before the ERC-7984 chests. Times in ms. The chest adds one encrypted random draw to `armRound` and a mint to `settleRound` when player 1 survives.
 
 | Step | p50 | p90 | gas |
 |---|---|---|---|
@@ -330,7 +349,7 @@ In the browser, round 1 starts about 5 s after the first visit, because funding 
 
 If the RPC, the relayer or the funding endpoint drops out, the game says which one failed and offers Try again. We checked all three by blocking each in a headless browser and then unblocking: each match carried on to a settled drop.
 
-Gas on the mock: createMatch 68.5k · armRound 192.7k · sabotage 334.8k · scanRow 149.1k · lockRound (4p) 131.7k · settleRound 132.3k, about 1.09M per full round.
+Gas on the mock: createMatch 68.6k · armRound 259.5k (with the chest) · sabotage 334.8k · scanRow 149.1k · lockRound (4p) 131.7k · settleRound 132.3k, plus the ERC-7984 mint when player 1 survives.
 
 ## Security notes
 
@@ -347,6 +366,7 @@ Gas on the mock: createMatch 68.5k · armRound 192.7k · sabotage 334.8k · scan
 - [x] Live on Sepolia with no wallet popups (session key + funding function)
 - [x] three.js low-poly board with a 2D fallback
 - [x] Verify panel and verified contract source
+- [x] ERC-7984 confidential coin chests, with a private balance only the holder can decrypt
 - [x] Friendly recovery from RPC, relayer and funding failures
 - [ ] Online play, each player on their own screen
 - [ ] Positions proven onchain instead of reported by the host

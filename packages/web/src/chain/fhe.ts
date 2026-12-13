@@ -54,3 +54,24 @@ export async function publicDecryptWithRetry(handle: Hex, timeoutMs = 120_000, s
     }
   }
 }
+
+/**
+ * Private (user) decryption of a euint64 the caller is ACL-allowed to see, e.g. their own ERC-7984 balance.
+ * A throwaway keypair is generated here; the KMS re-encrypts the value to it, so only this browser can read it.
+ */
+export async function userDecrypt64(handle: Hex, contract: Hex, user: Hex, sign: (typedData: Record<string, unknown>) => Promise<Hex>): Promise<bigint> {
+  const fhe = await getFhe();
+  const kp = fhe.generateKeypair();
+  const start = Math.floor(Date.now() / 1000);
+  const days = 1;
+  const eip = fhe.createEIP712(kp.publicKey, [contract], start, days);
+  const signature = await sign({
+    domain: eip.domain,
+    types: { UserDecryptRequestVerification: eip.types.UserDecryptRequestVerification },
+    primaryType: "UserDecryptRequestVerification",
+    message: eip.message,
+  });
+  const r = await fhe.userDecrypt([{ handle, contractAddress: contract }], kp.privateKey, kp.publicKey, signature.replace("0x", ""), [contract], user, start, days);
+  const key = Object.keys(r).find((k) => k.toLowerCase() === handle.toLowerCase()) ?? handle;
+  return BigInt((r as Record<string, unknown>)[key] as bigint);
+}

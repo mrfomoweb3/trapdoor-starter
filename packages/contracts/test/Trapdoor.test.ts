@@ -189,4 +189,69 @@ describe("Trapdoor", function () {
     await expect(game.lockRound(r, [0, 1], [21, 0])).to.be.revertedWithCustomError(game, "BadInput");
     await expect(game.scanRow(r, 8)).to.be.revertedWithCustomError(game, "BadInput");
   });
+
+  // ------------------------------------------------------------------ ERC-7984 coin chests
+
+  async function balanceOf(who: HardhatEthersSigner) {
+    const h = await game.confidentialBalanceOf(who.address);
+    if (BigInt(h) === 0n) return 0n; // never minted
+    return BigInt(await fhevm.userDecryptEuint(FhevmType.euint64, h, addr, who));
+  }
+  async function cannotDecrypt(handle: string, who: HardhatEthersSigner) {
+    try {
+      await fhevm.userDecryptEuint(FhevmType.euint64, handle, addr, who);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  it("is an ERC-7984 confidential token", async function () {
+    expect(await game.name()).to.eq("Trapdoor Coin");
+    expect(await game.symbol()).to.eq("TDC");
+    expect(await game.supportsInterface("0x01ffc9a7")).to.eq(true); // ERC-165
+  });
+
+  it("a surviving player 1 earns the round's hidden chest; only the host can decrypt the balance", async function () {
+    const m = await newMatch(2, 15);
+    let survived = 0;
+    let before = 0n;
+    for (let i = 0; i < 15 && survived < 3; i++) {
+      const r = await arm(m);
+      const chest = await game.chestHandle(r);
+      // the chest amount itself is never decryptable: not publicly, not by the host
+      expect(await cannotDecrypt(chest, host), "host must not see a chest").to.eq(true);
+      await (await game.lockRound(r, [i, 63 - i], [0, 0])).wait();
+      await settle(r);
+      const fell = Number((await game.getRound(r)).fellMask) & 1;
+      const after = await balanceOf(host);
+      if (fell) {
+        expect(after, "no chest for a fall").to.eq(before);
+      } else {
+        survived++;
+        expect(after - before >= 1n && after - before <= 16n, `chest ${after - before} in 1..16`).to.eq(true);
+      }
+      before = after;
+    }
+    expect(survived).to.be.greaterThan(0);
+    let publicFailed = false;
+    try {
+      await fhevm.publicDecrypt([await game.confidentialBalanceOf(host.address)]);
+    } catch {
+      publicFailed = true;
+    }
+    expect(publicFailed, "balance must not be publicly decryptable").to.eq(true);
+    expect(await cannotDecrypt(await game.confidentialBalanceOf(host.address), stranger), "stranger must not see it").to.eq(true);
+  });
+
+  it("no chest when player 1 falls (forced by sabotage on their tile)", async function () {
+    const m = await newMatch(2, 1);
+    const r = await arm(m);
+    const enc = await fhevm.createEncryptedInput(addr, host.address).add8(5).add8(5).add8(5).encrypt();
+    await (await game.sabotage(r, enc.handles[0], enc.handles[1], enc.handles[2], enc.inputProof)).wait();
+    await (await game.lockRound(r, [5, 6], [0, 0])).wait();
+    await settle(r);
+    expect(Number((await game.getRound(r)).fellMask) & 1).to.eq(1);
+    expect(BigInt(await game.confidentialBalanceOf(host.address))).to.eq(0n);
+  });
 });

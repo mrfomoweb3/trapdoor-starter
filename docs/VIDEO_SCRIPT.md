@@ -13,7 +13,7 @@ Rule: a real person, with no AI video or voice. You record the screen and speak 
   - A / Enter confirms, B / Backspace goes back.
   - With a gamepad, use the stick and the A button.
 - **Practice once.** Play one match before you record, so you know where things are. Round 1 can take 30–40 s after the buzzer, so plan to talk during it.
-- **Keep an Etherscan tab ready but hidden:** https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6
+- **Keep an Etherscan tab ready but hidden:** https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88
 
 Simplest way to make it: one continuous take of a solo match, talking as you play, trimmed to 3:00. If live talking is hard, record the gameplay first, then record your voice while you watch it back. That's still you.
 

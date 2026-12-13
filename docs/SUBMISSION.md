@@ -8,7 +8,7 @@ Copy-paste source for the submission form. Fields marked **TODO** need a value o
 | Team | **TODO** |
 | Live URL | https://trapdoor.mrfomolabs.xyz/ |
 | GitHub repo (public) | https://github.com/mrfomoweb3/trapdoor-starter (make public before submitting) |
-| Contract (Sepolia, verified) | `0x67D39E4af78adceAcdB3619De926365583243ba6` [verified source](https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6#code) |
+| Contract (Sepolia, verified) | `0x6F018aB70630d849B8CD2a738E31C01A50644e88` [verified source](https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88#code) |
 | Video (3 min, real person) | **TODO** |
 | X post URL | **TODO** |
 
@@ -26,6 +26,7 @@ The trapdoors are generated onchain with `FHE.randEuint64()` and stay encrypted.
 - **Sabotage.** The previous round's loser secretly picks three tiles. They are encrypted in the browser and OR-ed into the encrypted floor, so nobody can tell sabotage from random traps.
 - **Buzzer.** Player positions are locked onchain before the floor can be decrypted. The contract enforces that order.
 - **Settlement.** Anyone can settle a round with the KMS decryption proof. The contract checks it with `FHE.checkSignatures` and computes who fell, so a faked result reverts.
+- **Coin chests (ERC-7984).** Every floor also hides an encrypted chest of 1–16 Trapdoor Coin. If player 1 survives, it is minted into the host's confidential TDC balance. Nobody can see a chest's amount, and only the holder can decrypt their balance, through Zama's private user decryption ("Reveal privately" in the game).
 
 There is no wallet prompt. A session key lives in the browser and is topped up with test ETH by a small serverless funder. FHE latency is hidden behind the game: the next floor is armed during the current round, sabotage encrypts during the countdown, and settlement runs in the background.
 
@@ -38,6 +39,7 @@ There is no wallet prompt. A session key lives in the browser and is topped up w
 | Row scan | Reveals 8 bits of an encrypted 64-bit floor and nothing else: a selective reveal without a trusted party. |
 | Buzzer | Positions are committed before the floor becomes decryptable, enforced onchain. |
 | Settlement | Anyone can settle with a KMS proof (`FHE.checkSignatures`). The contract computes who fell. |
+| Coin chests | ERC-7984 confidential token: chest amounts stay encrypted, and the balance can be decrypted only by its holder (user decryption). On a public chain, everyone would see what everyone won. |
 
 ## How fairness is verifiable
 

@@ -1,8 +1,9 @@
 // Everything chain-related, loaded lazily after the title screen paints.
 import { parseEther } from "viem";
-import { balanceOf, getSigner } from "./client";
+import { balanceOf, getSigner, readStashHandle, signTyped } from "./client";
+import { CONTRACT_ADDRESS } from "../config";
 import { ensureFunded, FundError } from "./session";
-import { getFhe } from "./fhe";
+import { getFhe, userDecrypt64 } from "./fhe";
 import { ChainReferee, resumeSettlement } from "./roundFlow";
 import type { Referee } from "./referee";
 
@@ -28,6 +29,14 @@ export async function prepare() {
 
 export function makeReferee(players: number, rounds: number, names: string[]): Referee {
   return new ChainReferee(players, rounds, names);
+}
+
+/** Decrypts this device's Trapdoor Coin stash. Only the holder's key can: the balance is ACL-allowed to them alone. */
+export async function revealStash(): Promise<bigint> {
+  const s = await getSigner();
+  const handle = await readStashHandle(s.address);
+  if (/^0x0*$/.test(handle)) return 0n; // never earned a chest
+  return userDecrypt64(handle, CONTRACT_ADDRESS as `0x${string}`, s.address, signTyped);
 }
 
 export { resumeSettlement };

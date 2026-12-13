@@ -162,3 +162,5 @@ pre { white-space: pre-wrap; background: #0a1024; padding: 10px; border-radius: 
 @media (prefers-reduced-motion: reduce) {
   .toast { transition: none; }
 }
+.stash { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; margin: 10px 0 0; font-size: 15px; }
+.stash button { margin: 0; }
