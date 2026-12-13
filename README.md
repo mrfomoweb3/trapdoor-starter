@@ -367,7 +367,7 @@ Never commit `.env` files or private keys, and use testnet keys only.
 
 ## License
 
-BSD-3-Clause-Clear, matching the Zama libraries (declared in `packages/contracts/package.json`). _Add a LICENSE file_
+[BSD-3-Clause-Clear](LICENSE), matching the Zama libraries.
 
 ## Team and acknowledgements
 
