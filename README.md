@@ -326,7 +326,7 @@ From `npm run spike:sepolia` (5 full rounds on Sepolia, public RPC, Dec 2026). T
 
 Buzzer → drop: p50 18.7 s, p90 23.4 s. createMatch: 140 666 gas. Sabotage runs in the background during the countdown, and the scan and lock calls wait for it.
 
-In the browser, round 1 starts about 5 s after the first visit, because funding the session key, `createMatch` and arming round 1 all happen while people play. The first reveal of a session can be slow on a slow connection. The Zama SDK downloads its public key and CRS (several MB) on first use, and the drop waits for that. On a ~60 KB/s link we measured 101 s for round 1. Rounds 2–5 then took 10–18 s.
+In the browser, round 1 starts about 5 s after the first visit, because funding the session key, `createMatch` and arming round 1 all happen while people play. The first reveal of a session can be slow on a slow connection. The Zama SDK downloads its public key and CRS (several MB) on first use, and the drop waits for that. The download starts 2–4 s after the page opens, before anyone presses Start, so on a normal connection it's done long before the first buzzer. On a ~60 KB/s link it isn't: we measured 101 s for round 1 there, and 10–18 s for rounds 2–5. On later visits the browser serves both files from its cache, so there is no download at all (measured: `PublicKey` 33 KB and `CRS` 4.6 MB, both `fromCache` on the second visit).
 
 If the RPC, the relayer or the funding endpoint drops out, the game says which one failed and offers Try again. We checked all three by blocking each in a headless browser and then unblocking: each match carried on to a settled drop.
 
@@ -350,7 +350,7 @@ Gas on the mock: createMatch 68.5k · armRound 192.7k · sabotage 334.8k · scan
 - [x] Friendly recovery from RPC, relayer and funding failures
 - [ ] Online play, each player on their own screen
 - [ ] Positions proven onchain instead of reported by the host
-- [ ] Faster first reveal by preloading Zama's keys before the first buzzer
+- [x] Zama's keys preloaded before the first buzzer: the download starts 2–4 s after the page opens, and later visits load them from the browser cache (measured)
 
 ## Contributing
 
