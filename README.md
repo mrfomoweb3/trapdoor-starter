@@ -5,7 +5,7 @@
 Run, shove and grab coins on an 8×8 floor for 45 seconds. At the buzzer everyone freezes, the floor is revealed, and whoever is standing on a trapdoor drops. The trapdoors are generated and kept encrypted onchain with the [Zama Protocol (FHEVM)](https://docs.zama.org) on Ethereum Sepolia.
 
 - **Play:** _TODO: live URL_ (no wallet: open, press A or Enter)
-- **Contract (Sepolia):** _TODO: address after `npm run deploy:sepolia`_
+- **Contract (Sepolia, verified):** [`0x67D39E4af78adceAcdB3619De926365583243ba6`](https://sepolia.etherscan.io/address/0x67D39E4af78adceAcdB3619De926365583243ba6#code)
 - **Video:** _TODO_
 
 ## How to play
