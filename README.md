@@ -10,7 +10,7 @@ Trapdoor is a real-time party game for 1–4 players on one screen. You run, sho
 
 - **Play now:** https://trapdoor.mrfomolabs.xyz/ (no wallet: open it and press A or Enter)
 - **Contract (Sepolia, verified):** [`0x6F018aB70630d849B8CD2a738E31C01A50644e88`](https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88#code)
-- **Video:** _add link_
+- **Video:** [3-minute walkthrough on X](https://x.com/xcessweb3/status/2132396450625605936)
 
 ![Trapdoor: the moment of the drop](docs/media/postcard-drop.png)
 

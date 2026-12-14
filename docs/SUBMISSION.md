@@ -9,7 +9,7 @@ Copy-paste source for the submission form. Fields marked **TODO** need a value o
 | Live URL | https://trapdoor.mrfomolabs.xyz/ |
 | GitHub repo (public) | https://github.com/mrfomoweb3/trapdoor-starter (make public before submitting) |
 | Contract (Sepolia, verified) | `0x6F018aB70630d849B8CD2a738E31C01A50644e88` [verified source](https://sepolia.etherscan.io/address/0x6F018aB70630d849B8CD2a738E31C01A50644e88#code) |
-| Video (3 min, real person) | **TODO** |
+| Video (3 min, real person) | https://x.com/xcessweb3/status/2132396450625605936 |
 | X post URL | **TODO** |
 
 ## Short description (≤280 characters)
