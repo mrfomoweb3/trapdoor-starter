@@ -169,7 +169,7 @@ graph LR
   CR -->|"createMatch / armRound / sabotage /<br/>scanRow / lockRound / settleRound"| SC[("Trapdoor.sol<br/>Ethereum Sepolia")]
   FHE -->|"encrypted sabotage input /<br/>publicDecrypt row + floor"| ZAMA["Zama Relayer + KMS"]
   CR -->|"POST /api/fund"| FUND["/api/fund<br/>Vercel function"]
-  FUND -->|"0.05 ETH top-up"| SC
+  FUND -->|"0.01 ETH top-up"| SC
   SC -->|"FHE ops"| COP["Zama FHEVM coprocessor"]
 ```
 
@@ -354,7 +354,7 @@ Gas on the mock: createMatch 68.6k · armRound 259.5k (with the chest) · sabota
 ## Security notes
 
 - The funder key exists only in server env (Vercel / local `.env`). The client only receives `VITE_*` values; CI fails the build if a server secret name appears in `dist/`.
-- `/api/fund` validates addresses, only answers the game's own origin (`ALLOWED_ORIGINS` adds more), tops up to 0.05 ETH only when the balance is below half that, and allows one top-up in flight per address. It rate-limits to 3 top-ups per IP and 40 per serverless instance per hour; the slot is reserved before any network call, so parallel requests can't slip past. The limits live in memory, so they are best effort across instances: keep the funder wallet small (about 0.5 Sepolia ETH) and refill it as needed. Covered by `test/fund.test.ts`.
+- `/api/fund` validates addresses, only answers the game's own origin (`ALLOWED_ORIGINS` adds more), tops up to 0.01 ETH only when the balance is below half that, and allows one top-up in flight per address. It rate-limits to 3 top-ups per IP and 40 per serverless instance per hour; the slot is reserved before any network call, so parallel requests can't slip past. The limits live in memory, so they are best effort across instances: keep the funder wallet small (about 0.5 Sepolia ETH) and refill it as needed. Covered by `test/fund.test.ts`.
 - The session key is a throwaway testnet key stored in `localStorage`. It never holds real value.
 - Chain data is rendered with `textContent` only (no `innerHTML`). CSP headers are set in `packages/web/vercel.json`.
 - All sound effects are synthesized at runtime with WebAudio: no third-party audio assets.

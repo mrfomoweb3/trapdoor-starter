@@ -7,7 +7,7 @@ import { getFhe, userDecrypt64 } from "./fhe";
 import { ChainReferee, resumeSettlement } from "./roundFlow";
 import type { Referee } from "./referee";
 
-const ENOUGH = parseEther("0.01");
+const ENOUGH = parseEther("0.001"); // a 5-round match costs ~15M gas
 
 /** Session key + silent funding. No wallet UI unless `?wallet=1`. */
 export async function prepare() {

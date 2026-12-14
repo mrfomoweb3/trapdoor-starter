@@ -1,12 +1,12 @@
 /**
- * POST /api/fund { address } — tops a player's session key up to 0.05 Sepolia ETH so the game
+ * POST /api/fund { address } — tops a player's session key up to 0.01 Sepolia ETH (a full match costs ~0.00002 ETH at 0.001 gwei) so the game
  * never shows a wallet. The funder key is a dedicated testnet-only key in server env.
  */
 import { createWalletClient, createPublicClient, http, parseEther, isAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
-const TARGET = parseEther("0.05");
+const TARGET = parseEther("0.01");
 const HOUR = 3_600_000;
 /** Override with FUND_MAX_PER_IP_PER_HOUR (e.g. for a playtest where everyone shares one network). */
 const maxPerIp = () => Number(process.env.FUND_MAX_PER_IP_PER_HOUR) || 3;
